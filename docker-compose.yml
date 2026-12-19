@@ -60,6 +60,8 @@ services:
       DB_DATABASE: ${DB_DATABASE:-pos_db}
       DB_USERNAME: ${DB_USERNAME:-pos_user}
       DB_PASSWORD: ${DB_PASSWORD:-pos_password}
+    ports:
+      - "8002:8000"
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
       interval: 5s
@@ -89,12 +91,100 @@ services:
     networks:
       - pos_network
 
-# Named volume untuk persistensi data database saat container di-down
+  # ==========================================
+  # Monitoring Services (Prometheus, Grafana, cAdvisor, Node Exporter)
+  # ==========================================
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: pos_prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - backend
+      - cadvisor
+      - node-exporter
+    logging: *default-logging
+    networks:
+      - pos_network
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: pos_grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    logging: *default-logging
+    networks:
+      - pos_network
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    container_name: pos_cadvisor
+    restart: unless-stopped
+    privileged: true
+    command:
+      - "--docker=unix:///dev/null"
+      - "--containerd=/run/containerd/containerd.sock"
+      - "--containerd-namespace=moby"
+      - "--raw_cgroup_prefix_whitelist=/docker/"
+      - "--disable_metrics=disk,diskIO"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - /sys:/sys:ro
+      - /dev/disk/:/dev/disk:ro
+    ports:
+      - "8088:8080"
+    logging: *default-logging
+    networks:
+      - pos_network
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: pos_node_exporter
+    restart: unless-stopped
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    ports:
+      - "9100:9100"
+    logging: *default-logging
+    networks:
+      - pos_network
+
 volumes:
   db_data:
     driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
 
-# Jaringan bridge terisolasi untuk komunikasi antar service
 networks:
   pos_network:
     driver: bridge
