@@ -1,0 +1,54 @@
+name: Trivy Security Scan
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+      - 'feat/**'
+  schedule:
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
+
+jobs:
+  trivy-scan:
+    name: Trivy Vulnerability Scan (CRITICAL & HIGH)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Scan repository filesystem
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          format: 'table'
+
+      - name: Build backend image for scan
+        run: docker build -t pos-backend:scan ./backend
+
+      - name: Scan backend Docker image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 'pos-backend:scan'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          format: 'table'
+
+      - name: Build frontend image for scan
+        run: docker build -t pos-frontend:scan ./frontend
+
+      - name: Scan frontend Docker image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 'pos-frontend:scan'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          format: 'table'

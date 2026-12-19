@@ -8,8 +8,15 @@ node_modules
 npm-debug.log
 yarn-error.log
 storage/*.key
+storage/logs/*.log
 database/*.sqlite
 database/*.sqlite-journal
+tests
+phpunit.xml
+.phpunit.cache
 .phpunit.result.cache
+AGENTS.md
+CLAUDE.md
+README.md
 Dockerfile
 .dockerignore

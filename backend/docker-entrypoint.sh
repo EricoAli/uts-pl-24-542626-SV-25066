@@ -34,9 +34,8 @@ php artisan migrate --force
 echo "Running database seeder..."
 php artisan db:seed --force
 
-# Pastikan direktori storage dan cache memiliki permission yang sesuai
+# Pastikan direktori storage dan cache tersedia
 mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
-chmod -R 777 storage bootstrap/cache
 
 echo "Starting FrankenPHP server listening on :8000..."
 exec frankenphp php-server --root /app/public --listen :8000 --access-log

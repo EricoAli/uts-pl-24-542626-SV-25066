@@ -6,17 +6,17 @@ x-logging: &default-logging
 
 services:
   # ==========================================
-  # Database Service (MySQL 8.0)
+  # Database Service (MySQL 8.0) - Internal Only
   # ==========================================
   db:
     image: mysql:8.0
     container_name: pos_db
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root_password}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD must be set in .env}
       MYSQL_DATABASE: ${DB_DATABASE:-pos_db}
       MYSQL_USER: ${DB_USERNAME:-pos_user}
-      MYSQL_PASSWORD: ${DB_PASSWORD:-pos_password}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
     volumes:
       - db_data:/var/lib/mysql
     networks:
@@ -30,7 +30,7 @@ services:
     logging: *default-logging
 
   # ==========================================
-  # Backend Service (Laravel + FrankenPHP)
+  # Backend Service (Laravel + FrankenPHP, Non-Root, Internal Only)
   # ==========================================
   backend:
     build:
@@ -46,7 +46,7 @@ services:
     environment:
       APP_NAME: ${APP_NAME:-LaravelPOS}
       APP_ENV: ${APP_ENV:-production}
-      APP_KEY: ${APP_KEY}
+      APP_KEY: ${APP_KEY:?APP_KEY must be set in .env}
       APP_DEBUG: ${APP_DEBUG:-false}
       APP_URL: ${APP_URL:-http://localhost:8080}
       LOG_CHANNEL: ${LOG_CHANNEL:-stdout}
@@ -59,9 +59,7 @@ services:
       DB_PORT: 3306
       DB_DATABASE: ${DB_DATABASE:-pos_db}
       DB_USERNAME: ${DB_USERNAME:-pos_user}
-      DB_PASSWORD: ${DB_PASSWORD:-pos_password}
-    ports:
-      - "8002:8000"
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
       interval: 5s
@@ -73,7 +71,7 @@ services:
       - pos_network
 
   # ==========================================
-  # Frontend Service (Vue 3 + Nginx Reverse Proxy)
+  # Frontend Service (Vue 3 + Unprivileged Nginx Reverse Proxy)
   # ==========================================
   frontend:
     build:
@@ -86,13 +84,13 @@ services:
     depends_on:
       - backend
     ports:
-      - "${FRONTEND_PORT:-8080}:80"
+      - "${FRONTEND_PORT:-8080}:8080"
     logging: *default-logging
     networks:
       - pos_network
 
   # ==========================================
-  # Monitoring Services (Prometheus, Grafana, cAdvisor, Node Exporter)
+  # Monitoring Services (Internal Scrapers + Loopback UIs)
   # ==========================================
   prometheus:
     image: prom/prometheus:v2.55.1
@@ -107,7 +105,7 @@ services:
       - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     depends_on:
       - backend
       - cadvisor
@@ -122,14 +120,14 @@ services:
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana_data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
     logging: *default-logging
@@ -152,8 +150,6 @@ services:
       - /var/run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
       - /sys:/sys:ro
       - /dev/disk/:/dev/disk:ro
-    ports:
-      - "8088:8080"
     logging: *default-logging
     networks:
       - pos_network
@@ -171,8 +167,6 @@ services:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /:/rootfs:ro
-    ports:
-      - "9100:9100"
     logging: *default-logging
     networks:
       - pos_network
