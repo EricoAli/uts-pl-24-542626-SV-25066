@@ -40,6 +40,7 @@ RUN apk upgrade --no-cache \
 COPY --from=builder --chown=appuser:appgroup /app /app
 
 RUN chmod +x /app/docker-entrypoint.sh \
+    && printf "expose_php=Off\n" > /usr/local/etc/php/conf.d/security.ini \
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
     && chown -R appuser:appgroup storage bootstrap/cache \
     && chmod -R 775 storage bootstrap/cache
