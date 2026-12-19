@@ -26,7 +26,8 @@ FROM dunglas/frankenphp:1.14.2-php8.4-alpine AS runtime
 
 WORKDIR /app
 
-RUN install-php-extensions \
+RUN apk upgrade --no-cache \
+    && install-php-extensions \
     pdo_mysql \
     zip \
     opcache \

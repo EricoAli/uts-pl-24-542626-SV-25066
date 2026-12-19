@@ -18,7 +18,10 @@ RUN npm run build
 # ==========================================
 # Stage 2: Unprivileged Non-Root Nginx Server
 # ==========================================
-FROM nginxinc/nginx-unprivileged:1.27-alpine3.21 AS production
+FROM nginxinc/nginx-unprivileged:1-alpine3.24 AS production
+
+USER root
+RUN apk upgrade --no-cache
 
 COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html
