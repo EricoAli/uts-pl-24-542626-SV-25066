@@ -102,6 +102,13 @@
                 <td class="text-center">
                   <div class="action-buttons">
                     <button
+                      @click="openStockModal(product)"
+                      class="btn-icon btn-stock"
+                      title="Penyesuaian Stok"
+                    >
+                      📦 Stok
+                    </button>
+                    <button
                       @click="openEditModal(product)"
                       class="btn-icon btn-edit"
                       title="Ubah Produk"
@@ -221,13 +228,90 @@
         </form>
       </div>
     </div>
+
+    <!-- Modal Penyesuaian Stok -->
+    <div v-if="showStockModal" class="modal-backdrop" @click.self="closeStockModal">
+      <div class="modal-dialog modal-wide">
+        <div class="modal-header">
+          <h3>Penyesuaian Stok: {{ selectedProduct?.name }} ({{ selectedProduct?.stock }} unit)</h3>
+          <button @click="closeStockModal" class="modal-close">&times;</button>
+        </div>
+        <form @submit.prevent="handleSubmitStock">
+          <div class="modal-body">
+            <div v-if="stockErrorMessage" class="alert alert-danger">
+              {{ stockErrorMessage }}
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="adj-type">Jenis Mutasi *</label>
+                <select id="adj-type" v-model="stockForm.type" :disabled="isStockSubmitting">
+                  <option value="in">Masuk (Restok / Tambah)</option>
+                  <option value="out">Keluar (Koreksi / Rusak, maks 3x/hari)</option>
+                </select>
+                <span v-if="stockErrors.type" class="error-text">{{ stockErrors.type[0] }}</span>
+              </div>
+              <div class="form-group">
+                <label for="adj-qty">Jumlah *</label>
+                <input id="adj-qty" v-model.number="stockForm.quantity" type="number" min="1" required :disabled="isStockSubmitting" />
+                <span v-if="stockErrors.quantity" class="error-text">{{ stockErrors.quantity[0] }}</span>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="adj-ref">Kode Referensi Unik *</label>
+                <input id="adj-ref" v-model="stockForm.reference_code" type="text" required placeholder="ADJ-2026-001" :disabled="isStockSubmitting" />
+                <span v-if="stockErrors.reference_code" class="error-text">{{ stockErrors.reference_code[0] }}</span>
+              </div>
+              <div class="form-group">
+                <label for="adj-reason">Alasan *</label>
+                <input id="adj-reason" v-model="stockForm.reason" type="text" required placeholder="Restok harian atau koreksi" :disabled="isStockSubmitting" />
+                <span v-if="stockErrors.reason" class="error-text">{{ stockErrors.reason[0] }}</span>
+              </div>
+            </div>
+
+            <div class="history-section">
+              <h4>Riwayat Penyesuaian Stok Terbaru</h4>
+              <div v-if="isLoadingHistory" class="history-empty">Memuat riwayat...</div>
+              <div v-else-if="stockHistory.length === 0" class="history-empty">Belum ada riwayat penyesuaian stok.</div>
+              <table v-else class="history-table">
+                <thead>
+                  <tr>
+                    <th>Kode Ref</th>
+                    <th>Tipe</th>
+                    <th>Jumlah</th>
+                    <th>Alasan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in stockHistory" :key="item.id">
+                    <td><span class="sku-badge">{{ item.reference_code }}</span></td>
+                    <td><span :class="['adj-badge', item.type === 'in' ? 'adj-in' : 'adj-out']">{{ item.type === 'in' ? 'MASUK' : 'KELUAR' }}</span></td>
+                    <td>{{ item.quantity }} unit</td>
+                    <td>{{ item.reason }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" @click="closeStockModal" class="btn btn-secondary" :disabled="isStockSubmitting">Tutup</button>
+            <button type="submit" class="btn btn-primary" :disabled="isStockSubmitting">
+              <span v-if="isStockSubmitting" class="spinner-small"></span>
+              <span>{{ isStockSubmitting ? 'Menyimpan...' : 'Simpan Penyesuaian' }}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import api from '../services/api';
+import api, { getStockAdjustments, createStockAdjustment } from '../services/api';
 
 const router = useRouter();
 
@@ -258,6 +342,74 @@ const form = ref({
   price: 0,
   stock: 0,
 });
+
+// Stock Adjustment Modal state
+const showStockModal = ref(false);
+const selectedProduct = ref(null);
+const stockHistory = ref([]);
+const isLoadingHistory = ref(false);
+const isStockSubmitting = ref(false);
+const stockErrorMessage = ref('');
+const stockErrors = ref({});
+const stockForm = ref({
+  type: 'in',
+  quantity: 1,
+  reference_code: '',
+  reason: '',
+});
+
+const openStockModal = async (product) => {
+  selectedProduct.value = product;
+  stockForm.value = {
+    type: 'in',
+    quantity: 5,
+    reference_code: `ADJ-${product.id}-${Date.now().toString().slice(-4)}`,
+    reason: 'Restok gudang',
+  };
+  stockErrorMessage.value = '';
+  stockErrors.value = {};
+  showStockModal.value = true;
+  isLoadingHistory.value = true;
+  try {
+    const res = await getStockAdjustments(product.id);
+    stockHistory.value = res.data.data || [];
+  } catch (e) {
+    stockHistory.value = [];
+  } finally {
+    isLoadingHistory.value = false;
+  }
+};
+
+const closeStockModal = () => {
+  if (!isStockSubmitting.value) {
+    showStockModal.value = false;
+  }
+};
+
+const handleSubmitStock = async () => {
+  if (!selectedProduct.value) return;
+  isStockSubmitting.value = true;
+  stockErrorMessage.value = '';
+  stockErrors.value = {};
+  try {
+    const res = await createStockAdjustment(selectedProduct.value.id, stockForm.value);
+    selectedProduct.value.stock = res.data.current_stock;
+    const histRes = await getStockAdjustments(selectedProduct.value.id);
+    stockHistory.value = histRes.data.data || [];
+    await fetchProducts();
+    showNotification(`Stok "${selectedProduct.value.name}" berhasil disesuaikan menjadi ${res.data.current_stock} unit.`, 'success');
+    stockForm.value.reference_code = `ADJ-${selectedProduct.value.id}-${Date.now().toString().slice(-4)}`;
+  } catch (error) {
+    if (error.response && error.response.status === 422) {
+      stockErrors.value = error.response.data.errors || {};
+      stockErrorMessage.value = error.response.data.message || 'Validasi penyesuaian stok gagal.';
+    } else {
+      stockErrorMessage.value = 'Gagal menyimpan penyesuaian stok.';
+    }
+  } finally {
+    isStockSubmitting.value = false;
+  }
+};
 
 // Format Angka ke Rupiah
 const formatNumber = (num) => {
@@ -912,5 +1064,62 @@ onMounted(() => {
   to {
     transform: rotate(360deg);
   }
+}
+
+.btn-stock {
+  background-color: #ecfeff;
+  color: #0e7490;
+  border: 1px solid #a5f3fc;
+}
+.btn-stock:hover {
+  background-color: #cffafe;
+}
+.modal-wide {
+  max-width: 640px;
+}
+.form-group select {
+  padding: 0.65rem 0.85rem;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  background: #ffffff;
+}
+.history-section {
+  margin-top: 0.5rem;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 0.75rem;
+}
+.history-section h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  color: #1e293b;
+}
+.history-empty {
+  font-size: 0.85rem;
+  color: #64748b;
+}
+.history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.history-table th, .history-table td {
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+}
+.adj-badge {
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.adj-in {
+  background: #dcfce7;
+  color: #166534;
+}
+.adj-out {
+  background: #fee2e2;
+  color: #991b1b;
 }
 </style>

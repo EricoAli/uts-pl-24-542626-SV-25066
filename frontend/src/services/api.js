@@ -36,4 +36,7 @@ api.interceptors.response.use(
   }
 );
 
+export const getStockAdjustments = (productId) => api.get(`/products/${productId}/stock-adjustments`);
+export const createStockAdjustment = (productId, payload) => api.post(`/products/${productId}/stock-adjustments`, payload);
+
 export default api;

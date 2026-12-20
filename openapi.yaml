@@ -1,0 +1,116 @@
+openapi: 3.0.3
+info:
+  title: POS Kasir — Stock Adjustments API
+  version: 1.0.0
+  description: Kontrak API fitur penyesuaian stok produk terautentikasi Sanctum.
+servers:
+  - url: /api
+paths:
+  /products/{product}/stock-adjustments:
+    get:
+      summary: Daftar riwayat penyesuaian stok untuk satu produk
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: product
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Daftar penyesuaian stok berhasil diambil
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StockAdjustment'
+        '401':
+          description: Tidak terautentikasi (token tidak ada atau tidak valid)
+        '404':
+          description: Produk tidak ditemukan
+    post:
+      summary: Mencatat penyesuaian stok masuk atau keluar pada produk
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: product
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStockAdjustmentRequest'
+      responses:
+        '201':
+          description: Penyesuaian stok berhasil disimpan dan stok produk diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/StockAdjustment'
+                  current_stock:
+                    type: integer
+        '401':
+          description: Tidak terautentikasi
+        '404':
+          description: Produk tidak ditemukan
+        '422':
+          description: Validasi gagal, stok tidak mencukupi, reference_code duplikat, atau batas 3x koreksi keluar harian terlampaui
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    CreateStockAdjustmentRequest:
+      type: object
+      required: [type, quantity, reference_code, reason]
+      properties:
+        type:
+          type: string
+          enum: [in, out]
+        quantity:
+          type: integer
+          minimum: 1
+        reference_code:
+          type: string
+          maxLength: 50
+        reason:
+          type: string
+          maxLength: 255
+    StockAdjustment:
+      type: object
+      properties:
+        id:
+          type: integer
+        product_id:
+          type: integer
+        user_id:
+          type: integer
+        type:
+          type: string
+          enum: [in, out]
+        quantity:
+          type: integer
+        reference_code:
+          type: string
+        reason:
+          type: string
+        created_at:
+          type: string
+          format: date-time

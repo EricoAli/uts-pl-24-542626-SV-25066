@@ -1,41 +1,55 @@
 # ==========================================
-# Backend Dockerfile with FrankenPHP
-# Base image resmi dengan versi spesifik (Alpine)
+# Stage 1: Builder (PHP extensions + Composer dependencies)
 # ==========================================
-FROM dunglas/frankenphp:1-php8.4-alpine
+FROM dunglas/frankenphp:1.14.2-php8.4-alpine AS builder
 
-# Set working directory
 WORKDIR /app
 
-# Install dependensi sistem dan ekstensi PHP yang dibutuhkan
 RUN install-php-extensions \
     pdo_mysql \
     zip \
     opcache \
     bcmath
 
-# Salin Composer binary dari image resmi Composer
-COPY --from=composer:2.8 /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.8.12 /usr/bin/composer /usr/bin/composer
 
-# Optimasi Layer Caching: salin manifest composer terlebih dahulu
 COPY composer.json composer.lock ./
-
-# Install dependensi aplikasi tanpa skrip dan tanpa autoloader dev
 RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist
 
-# Salin seluruh kode aplikasi (mengikuti aturan .dockerignore)
 COPY . .
+RUN composer dump-autoload --optimize --no-dev
 
-# Generate autoloader teroptimasi untuk production
-RUN composer dump-autoload --optimize
+# ==========================================
+# Stage 2: Hardened Runtime (Non-root USER, No Composer)
+# ==========================================
+FROM dunglas/frankenphp:1.14.2-php8.4-alpine AS runtime
 
-# Beri izin eksekusi pada entrypoint script dan persiapkan direktori storage
+WORKDIR /app
+
+RUN apk upgrade --no-cache \
+    && install-php-extensions \
+    pdo_mysql \
+    zip \
+    opcache \
+    bcmath \
+    && addgroup -g 1000 -S appgroup \
+    && adduser -u 1000 -S appuser -G appgroup \
+    && mkdir -p /data/caddy /config/caddy /tmp/caddy-data /tmp/caddy-config \
+    && chown -R appuser:appgroup /data /config /tmp/caddy-data /tmp/caddy-config
+
+COPY --from=builder --chown=appuser:appgroup /app /app
+
 RUN chmod +x /app/docker-entrypoint.sh \
+    && printf "expose_php=Off\n" > /usr/local/etc/php/conf.d/security.ini \
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
-    && chmod -R 777 storage bootstrap/cache
+    && chown -R appuser:appgroup storage bootstrap/cache \
+    && chmod -R 775 storage bootstrap/cache
 
-# Port default yang dilayani oleh FrankenPHP
+ENV XDG_DATA_HOME=/tmp/caddy-data \
+    XDG_CONFIG_HOME=/tmp/caddy-config
+
+USER appuser
+
 EXPOSE 8000
 
-# Entrypoint script untuk migrasi otomatis, seeder, dan server startup
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

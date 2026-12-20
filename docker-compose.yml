@@ -1,16 +1,22 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # ==========================================
-  # Database Service (MySQL 8.0)
+  # Database Service (MySQL 8.0) - Internal Only
   # ==========================================
   db:
     image: mysql:8.0
     container_name: pos_db
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root_password}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD must be set in .env}
       MYSQL_DATABASE: ${DB_DATABASE:-pos_db}
       MYSQL_USER: ${DB_USERNAME:-pos_user}
-      MYSQL_PASSWORD: ${DB_PASSWORD:-pos_password}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
     volumes:
       - db_data:/var/lib/mysql
     networks:
@@ -21,9 +27,10 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    logging: *default-logging
 
   # ==========================================
-  # Backend Service (Laravel + FrankenPHP)
+  # Backend Service (Laravel + FrankenPHP, Non-Root, Internal Only)
   # ==========================================
   backend:
     build:
@@ -39,26 +46,32 @@ services:
     environment:
       APP_NAME: ${APP_NAME:-LaravelPOS}
       APP_ENV: ${APP_ENV:-production}
-      APP_KEY: ${APP_KEY}
+      APP_KEY: ${APP_KEY:?APP_KEY must be set in .env}
       APP_DEBUG: ${APP_DEBUG:-false}
       APP_URL: ${APP_URL:-http://localhost:8080}
+      LOG_CHANNEL: ${LOG_CHANNEL:-stdout}
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      CACHE_STORE: ${CACHE_STORE:-file}
+      SESSION_DRIVER: ${SESSION_DRIVER:-file}
+      DB_TIMEOUT: ${DB_TIMEOUT:-2}
       DB_CONNECTION: mysql
       DB_HOST: db
       DB_PORT: 3306
       DB_DATABASE: ${DB_DATABASE:-pos_db}
       DB_USERNAME: ${DB_USERNAME:-pos_user}
-      DB_PASSWORD: ${DB_PASSWORD:-pos_password}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8000/up || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
       start_period: 10s
+    logging: *default-logging
     networks:
       - pos_network
 
   # ==========================================
-  # Frontend Service (Vue 3 + Nginx Reverse Proxy)
+  # Frontend Service (Vue 3 + Unprivileged Nginx Reverse Proxy)
   # ==========================================
   frontend:
     build:
@@ -71,16 +84,101 @@ services:
     depends_on:
       - backend
     ports:
-      - "${FRONTEND_PORT:-8080}:80"
+      - "${FRONTEND_PORT:-8080}:8080"
+    logging: *default-logging
     networks:
       - pos_network
 
-# Named volume untuk persistensi data database saat container di-down
+  # ==========================================
+  # Monitoring Services (Internal Scrapers + Loopback UIs)
+  # ==========================================
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: pos_prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - backend
+      - cadvisor
+      - node-exporter
+    logging: *default-logging
+    networks:
+      - pos_network
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: pos_grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    logging: *default-logging
+    networks:
+      - pos_network
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    container_name: pos_cadvisor
+    restart: unless-stopped
+    privileged: true
+    command:
+      - "--docker=unix:///dev/null"
+      - "--containerd=/run/containerd/containerd.sock"
+      - "--containerd-namespace=moby"
+      - "--raw_cgroup_prefix_whitelist=/docker/"
+      - "--disable_metrics=disk,diskIO"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - /sys:/sys:ro
+      - /dev/disk/:/dev/disk:ro
+    logging: *default-logging
+    networks:
+      - pos_network
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: pos_node_exporter
+    restart: unless-stopped
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    logging: *default-logging
+    networks:
+      - pos_network
+
 volumes:
   db_data:
     driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
 
-# Jaringan bridge terisolasi untuk komunikasi antar service
 networks:
   pos_network:
     driver: bridge
