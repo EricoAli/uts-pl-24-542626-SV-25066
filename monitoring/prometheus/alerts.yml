@@ -1,0 +1,13 @@
+groups:
+  - name: pos_service_alerts
+    rules:
+      - alert: BackendServiceDown
+        expr: up{job="laravel-pos"} == 0
+        for: 15s
+        labels:
+          severity: critical
+          service: pos_backend
+        annotations:
+          summary: "Layanan backend Laravel POS tidak merespons (DOWN)"
+          description: "Target {{ $labels.job }} ({{ $labels.instance }}) gagal di-scrape selama lebih dari 15 detik."
+          first_action: "Periksa status container melalui 'docker compose ps', baca log terakhir dengan 'docker compose logs --tail 50 backend', dan hidupkan kembali layanan memakai 'docker compose up -d backend'."
